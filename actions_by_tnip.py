@@ -1,21 +1,41 @@
 from kloppy import skillcorner
 import numpy as np
 import pandas as pd
+import requests
+from pathlib import Path
 
-BASE = "https://raw.githubusercontent.com/SkillCorner/opendata/master/data/matches"
+BASE = "https://raw.githubusercontent.com/SkillCorner/opendata/master/data"
 
 #distance from ball to be considered "near"
 KEY_DIST = 15
 #for each frame, check this many seconds before and after for nip status to count frame as nip
 WINDOW_S = 1.5
 
-MATCH_ID = 2017461
 POSITIVE = ["direct_regain", "direct_disruption", "indirect_regain", "indirect_disruption"]
 DIRECT = ["direct_regain", "direct_disruption"]
+ALL = POSITIVE + ["def_actions", "dir_def_actions", "fouls", "beaten_poss", "beaten_mov", "beaten", "def_mistakes"]
+
+# --- access match ids and data ---
+
+matches_raw = requests.get(f"{BASE}/matches.json").json()
+matches = pd.json_normalize(matches_raw)
+
+MATCH_IDS = matches["id"].tolist()
+
+def match_urls(match_id):
+    m = f"{BASE}/matches/{match_id}/{match_id}"
+    return {
+        "match":    f"{m}_match.json",
+        "events":   f"{m}_dynamic_events.csv",
+        #"phases":   f"{m}_phases_of_play.csv",
+        #"tracking": f"https://github.com/SkillCorner/opendata/raw/master/data/matches/{match_id}/{match_id}_tracking_extrapolated.jsonl",
+    }
+
+# --- compute metrics ---
 
 #import and reshape tracking data
 def import_tracking(match_id):
-	dataset = skillcorner.load_open_data(match_id=2017461, coordinates="skillcorner")
+	dataset = skillcorner.load_open_data(match_id=match_id, coordinates="skillcorner")
 	meta = dataset.metadata
 	df = dataset.to_df()
 	fps = meta.frame_rate
@@ -106,10 +126,7 @@ def aggregate_tnip(t, fps):
 
 #count defensive actions and mistakes by player
 def count_def_actions(match_id):
-	ev = pd.read_csv(
-		f"https://raw.githubusercontent.com/SkillCorner/opendata/master/data/matches/{MATCH_ID}/{MATCH_ID}_dynamic_events.csv"
-	)
-
+	ev = pd.read_csv(match_urls(match_id)["events"])
 
 	obe = ev[ev.event_type == "on_ball_engagement"].copy()
 	obe["player_id"] = obe.player_id.astype(str)
@@ -146,14 +163,40 @@ def compute_actions_ptnip(match_id):
 	counts = count_def_actions(match_id)
 	summary = (aggregate.merge(counts, on="player_id", how="left"))
 
-	count_cols = POSITIVE + ["def_actions", "dir_def_actions", "fouls", "beaten_poss", "beaten_mov", "beaten", "def_mistakes"]
+	count_cols = ALL
 	summary[count_cols] = summary[count_cols].fillna(0).astype(int)
 
 	#compute actions per 10 minutes (nearby) active ball not in possession
 	for col in count_cols:
 		summary[f"{col}_p10tnip_near"] = summary[col] / summary.min_nearby_active_nip * 10
 		summary[f"{col}_p10tnip"] = summary[col] / summary.min_active_ball_nip_win * 10
-	summary[summary["position_group"] == "Defender"].sort_values(by = "def_actions_p10tnip_near", ascending=False)
+	#summary[summary["position_group"] == "Defender"].sort_values(by = "def_actions_p10tnip_near", ascending=False)
 	return summary
 
-compute_actions_ptnip(MATCH_ID)
+# --- aggregate across availible matches ---
+CACHE = Path("cache"); CACHE.mkdir(exist_ok=True)
+
+#cache match info so we don't have to reload the event data
+#clear cached data if you change KEY_DIST or WINDOW_S
+def get_summary(match_id):
+    path = CACHE / f"summary_{match_id}.parquet"
+    if path.exists():
+        return pd.read_parquet(path)
+    s = compute_actions_ptnip(match_id)
+    s.to_parquet(path)
+    return s
+
+all_matches = pd.concat([get_summary(m) for m in MATCH_IDS], ignore_index=True)
+
+#aggregate season data
+def aggregate_season():
+	cols = ALL + ["min_nearby_active_nip", "min_active_ball_nip_win"]
+	season = all_matches.groupby(["player_id", "name","team"], as_index=False)[cols].sum()
+	for a in ALL:
+		season[f"{a}_p10tnip_near"] = season[a] / season.min_nearby_active_nip * 10
+		season[f"{a}_p10tnip"] = season[a] / season.min_active_ball_nip_win * 10
+	return season
+
+#aggregate_season().to_csv("p10tnip_season.csv", index=False)
+
+# --- isolate match data to analyze the metric ---
