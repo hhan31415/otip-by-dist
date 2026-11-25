@@ -220,6 +220,7 @@ def find_match_diff(match_id):
 	away = top[top["home_away"] == "away"].reset_index(drop = True)
 
 	match_diff = (home[num_cols] - away[num_cols]).add_suffix("_diff")
+	match_diff.insert(0, "match_id", match_id)
 	match_diff.insert(0, "match_date", date)
 	match_diff.insert(0, "match_name", home["team"] + " - " + away["team"])
 	return match_diff
