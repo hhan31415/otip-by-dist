@@ -7,7 +7,7 @@ from pathlib import Path
 BASE = "https://raw.githubusercontent.com/SkillCorner/opendata/master/data"
 
 #distance from ball to be considered "near"
-KEY_DIST = 15
+KEY_DIST = 10
 #for each frame, check this many seconds before and after for nip status to count frame as nip
 WINDOW_S = 1.5
 
@@ -176,19 +176,12 @@ def compute_actions_ptnip(match_id):
 	return summary
 
 # --- aggregate across availible matches ---
-CACHE = Path("cache"); CACHE.mkdir(exist_ok=True)
+def match_csvs():
+	for m in MATCH_IDS:
+		compute_actions_ptnip(m).to_csv(f"match_output/{m}_tnip.csv")
+match_csvs()
 
-#cache match info so we don't have to reload the event data
-#clear cached data if you change KEY_DIST or WINDOW_S
-def get_summary(match_id):
-    path = CACHE / f"summary_{match_id}.parquet"
-    if path.exists():
-        return pd.read_parquet(path)
-    s = compute_actions_ptnip(match_id)
-    s.to_parquet(path)
-    return s
-
-all_matches = pd.concat([get_summary(m) for m in MATCH_IDS], ignore_index=True)
+all_matches = pd.concat([pd.read_csv(f"match_output/{m}_tnip.csv") for m in MATCH_IDS], ignore_index=True)
 
 #aggregate season data
 def aggregate_season():
@@ -197,33 +190,15 @@ def aggregate_season():
 	for a in ALL:
 		season[f"{a}_p10tnip_near"] = season[a] / season.min_nearby_active_nip * 10
 		season[f"{a}_p10tnip"] = season[a] / season.min_active_ball_nip_win * 10
+	pos = (
+		all_matches.groupby(["player_id", "position_group"])
+			.size()
+			.sort_values(ascending=False)
+			.reset_index()
+			.drop_duplicates("player_id")
+			.set_index("player_id")["position_group"]
+	)
+	season["position_group"] = season["player_id"].map(pos)
 	return season
 
-#aggregate_season().to_csv("p10tnip_season.csv", index=False)
-
-# --- isolate match data to analyze the metric ---
-def find_match_diff(match_id):
-	t, players, fps, date = import_tracking(match_id)
-	summary = get_summary(match_id)
-	#take the top 4 defenders with most minutes for each team
-	top = (summary[summary["position_group"] == "Defender"]
-		.sort_values("min_total", ascending = False)
-		.groupby("team")
-		.head(4))
-	num_cols = top.select_dtypes(include='number').columns
-
-	#add up the totals of each metric for each team and subtract (home - away)
-	top = top.groupby("team")[num_cols].sum()
-	top = top.merge(players[["team", "home_away"]].drop_duplicates(), on = "team", how = "left")
-
-	home = top[top["home_away"] == "home"].reset_index(drop = True)
-	away = top[top["home_away"] == "away"].reset_index(drop = True)
-
-	match_diff = (home[num_cols] - away[num_cols]).add_suffix("_diff")
-	match_diff.insert(0, "match_id", match_id)
-	match_diff.insert(0, "match_date", date)
-	match_diff.insert(0, "match_name", home["team"] + " - " + away["team"])
-	return match_diff
-
-match_diffs = pd.concat([find_match_diff(m) for m in MATCH_IDS], ignore_index=True)
-match_diffs.to_csv("p10tnip_by_match.csv", index=False)
+aggregate_season().to_csv("p10tnip_season.csv", index=False)
