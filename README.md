@@ -10,6 +10,8 @@ This year, StatsBomb developed a more model-focused approach by computing what t
 
 While this is a powerful tool, it relies heavily on models of "expectation" and "ball value". Of course, there is no inherent problem with this as long as the models are accurate. But it is not a bad exercise to figure out comprable metrics using raw stats. When looking at raw PAdj or tip metrics, however, there is no way to normalize "responsibility". For example, a team that presses higher and more often will spend more of their out of possession share in the opposition half, reducing the time which allows a defender to make defensive actions. 
 
+We can solidify observation by looking at how a player's possession-normalized metric correlates with time spent near the ball. 
+
 One potential solution for this is to not only normalize by possession, but also by distance to the ball. There are a number of ways to do this, and this project implements a simpler option as a proof of concept. The idea is that we count for each player the time they spend out of posession "near" the ball, e.g. within 10 meters. 
 
 Currently, SkillCorner has the best tracking data to compute this sort of metric. Thus we will compute and analyze these stats using the 20 matches given by SkillCorner's open data.
@@ -18,6 +20,13 @@ Currently, SkillCorner has the best tracking data to compute this sort of metric
 ## Analysis
 
 First, it is important to note that each player, even when playing a full 90, often spends less than 15 minutes near the ball. Thus this metric should really be used from a decent stretch of matches
+
+
+So from our limited data, we can hypothesize that normalizing by tnip *removes* bias from near share for defensive actions. This is what we wanted. 
+
+while it *adds* bias from near share for defensive mistakes. In particular, for defensive actions, it reduces favorable bias towards players with a higher share of time near the ball, and for defensive mistakes, it increases favorable bias towards players with a higher share of time near the ball.
+
+
 
 ## Further Improvements
 

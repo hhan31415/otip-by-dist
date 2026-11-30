@@ -13,7 +13,11 @@ WINDOW_S = 1.5
 
 POSITIVE = ["direct_regain", "direct_disruption", "indirect_regain", "indirect_disruption"]
 DIRECT = ["direct_regain", "direct_disruption"]
-ALL = POSITIVE + ["def_actions", "dir_def_actions", "fouls", "beaten_poss", "beaten_mov", "beaten", "def_mistakes"]
+INDIRECT = ["indirect_regain", "indirect_disruption"]
+REGAIN = ["direct_regain", "indirect_regain"]
+DISRUPTION = ["direct_disruption", "indirect_disruption"]
+ALL = POSITIVE + ["def_actions", "dir_def_actions", "ind_def_actions", "regains", "disruptions", "fouls", "beaten_poss", "beaten_mov", "beaten", "def_mistakes"]
+ID_ALIASES = {"972981": "973077"}   # SkillCorner duplicate: M. Ghossaini
 
 # --- access match ids and data ---
 
@@ -65,6 +69,8 @@ def import_tracking(match_id):
 		rows.append(row)
 	t = pd.concat(rows, ignore_index=True)
 	t = t.rename(columns={"frame_id": "frame"})
+
+	t["player_id"] = t.player_id.replace(ID_ALIASES)
 
 	#remove empty rows (e.g. frames before a subsitute came on)
 	t = t.dropna(subset=["x", "y"])
@@ -129,6 +135,7 @@ def aggregate_tnip(t, fps):
 #count defensive actions and mistakes by player
 def count_def_actions(match_id):
 	ev = pd.read_csv(match_urls(match_id)["events"])
+	ev["player_id"] = ev.player_id.astype("Int64").astype(str).replace(ID_ALIASES)
 
 	obe = ev[ev.event_type == "on_ball_engagement"].copy()
 	obe["player_id"] = obe.player_id.astype(str)
@@ -139,6 +146,9 @@ def count_def_actions(match_id):
 				.reindex(columns=POSITIVE, fill_value=0))
 	counts["def_actions"] = counts[POSITIVE].sum(axis=1)
 	counts["dir_def_actions"] = counts[DIRECT].sum(axis=1)
+	counts["ind_def_actions"] = counts[INDIRECT].sum(axis=1)
+	counts["disruptions"] = counts[DISRUPTION].sum(axis=1)
+	counts["regains"] = counts[REGAIN].sum(axis=1)
 
 	#fouls and beaten_by dont collide so we can combine them
 	#print(obe[((obe.beaten_by_movement == True) | (obe.beaten_by_possession == True)) & (obe.end_type == "foul_committed")])
@@ -179,26 +189,27 @@ def compute_actions_ptnip(match_id):
 def match_csvs():
 	for m in MATCH_IDS:
 		compute_actions_ptnip(m).to_csv(f"match_output/{m}_tnip.csv")
-match_csvs()
+#match_csvs()
 
 all_matches = pd.concat([pd.read_csv(f"match_output/{m}_tnip.csv") for m in MATCH_IDS], ignore_index=True)
 
 #aggregate season data
+def most_common(df, col):
+    return (df.groupby(["player_id", col])
+              .size()
+              .sort_values(ascending=False)
+              .reset_index()
+              .drop_duplicates("player_id")
+              .set_index("player_id")[col])
+
 def aggregate_season():
 	cols = ALL + ["min_nearby_active_nip", "min_active_ball_nip_win"]
 	season = all_matches.groupby(["player_id", "name","team"], as_index=False)[cols].sum()
 	for a in ALL:
 		season[f"{a}_p10tnip_near"] = season[a] / season.min_nearby_active_nip * 10
 		season[f"{a}_p10tnip"] = season[a] / season.min_active_ball_nip_win * 10
-	pos = (
-		all_matches.groupby(["player_id", "position_group"])
-			.size()
-			.sort_values(ascending=False)
-			.reset_index()
-			.drop_duplicates("player_id")
-			.set_index("player_id")["position_group"]
-	)
-	season["position_group"] = season["player_id"].map(pos)
+	for col in ["position_group", "position"]:
+		season[col] = season.player_id.map(most_common(all_matches, col))
 	return season
 
 aggregate_season().to_csv("p10tnip_season.csv", index=False)
