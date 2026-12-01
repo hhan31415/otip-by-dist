@@ -21,10 +21,7 @@ Currently, SkillCorner has the best tracking data to compute this sort of metric
 
 First, it is important to note that each player, even when playing a full 90, often spends less than 15 minutes near the ball. Thus this metric should really be used from a decent stretch of matches
 
-
-So from our limited data, we can hypothesize that normalizing by tnip *removes* bias from near share for defensive actions. This is what we wanted. 
-
-while it *adds* bias from near share for defensive mistakes. In particular, for defensive actions, it reduces favorable bias towards players with a higher share of time near the ball, and for defensive mistakes, it increases favorable bias towards players with a higher share of time near the ball.
+The key purpose of this metric is to remove any potential bias towards players with more share of their team's top. 
 
 
 

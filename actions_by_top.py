@@ -79,8 +79,8 @@ def import_tracking(match_id):
 	t = t.merge(players[["player_id", "name", "team_id", "team", "position", "position_group"]], on = "player_id", how = "left")
 	return t, players, fps, date
 
-#compute tnip and tnip near values
-def compute_tnip(t, fps):
+#compute top and top near values
+def compute_top(t, fps):
 	w = int(WINDOW_S * fps) 
 
 	#for each player, xy distance to ball
@@ -119,8 +119,8 @@ def compute_tnip(t, fps):
 	t["near_active_ball_nip"] = t.active_ball_nip_win & t.near_ball
 	return t
 
-#aggregate tnip columns
-def aggregate_tnip(t, fps):
+#aggregate top columns
+def aggregate_top(t, fps):
 	aggregate = t.groupby(["player_id", "name", "team", "position", "position_group"], as_index=False
                 ).agg(frames_total=("frame", "size"),
                   frames_active_ball_nip_win=("active_ball_nip_win", "sum"),
@@ -167,11 +167,11 @@ def count_def_actions(match_id):
 	counts.sort_values("def_actions", ascending=False).head(10)
 	return counts
 
-#compute p10tnip for each action
-def compute_actions_ptnip(match_id):
+#compute p10top for each action
+def compute_actions_ptop(match_id):
 	t, players, fps, date = import_tracking(match_id)
-	t = compute_tnip(t, fps)
-	aggregate = aggregate_tnip(t, fps)
+	t = compute_top(t, fps)
+	aggregate = aggregate_top(t, fps)
 	counts = count_def_actions(match_id)
 	summary = (aggregate.merge(counts, on="player_id", how="left"))
 
@@ -180,18 +180,18 @@ def compute_actions_ptnip(match_id):
 
 	#compute actions per 10 minutes (nearby) active ball not in possession
 	for col in count_cols:
-		summary[f"{col}_p10tnip_near"] = summary[col] / summary.min_nearby_active_nip * 10
-		summary[f"{col}_p10tnip"] = summary[col] / summary.min_active_ball_nip_win * 10
-	#summary[summary["position_group"] == "Defender"].sort_values(by = "def_actions_p10tnip_near", ascending=False)
+		summary[f"{col}_p10top_near"] = summary[col] / summary.min_nearby_active_nip * 10
+		summary[f"{col}_p10top"] = summary[col] / summary.min_active_ball_nip_win * 10
+	#summary[summary["position_group"] == "Defender"].sort_values(by = "def_actions_p10top_near", ascending=False)
 	return summary
 
 # --- aggregate across availible matches ---
 def match_csvs():
 	for m in MATCH_IDS:
-		compute_actions_ptnip(m).to_csv(f"match_output/{m}_tnip.csv")
+		compute_actions_ptop(m).to_csv(f"match_output/{m}_top.csv")
 #match_csvs()
 
-all_matches = pd.concat([pd.read_csv(f"match_output/{m}_tnip.csv") for m in MATCH_IDS], ignore_index=True)
+all_matches = pd.concat([pd.read_csv(f"match_output/{m}_top.csv") for m in MATCH_IDS], ignore_index=True)
 
 #aggregate season data
 def most_common(df, col):
@@ -206,10 +206,10 @@ def aggregate_season():
 	cols = ALL + ["min_nearby_active_nip", "min_active_ball_nip_win"]
 	season = all_matches.groupby(["player_id", "name","team"], as_index=False)[cols].sum()
 	for a in ALL:
-		season[f"{a}_p10tnip_near"] = season[a] / season.min_nearby_active_nip * 10
-		season[f"{a}_p10tnip"] = season[a] / season.min_active_ball_nip_win * 10
+		season[f"{a}_p10top_near"] = season[a] / season.min_nearby_active_nip * 10
+		season[f"{a}_p10top"] = season[a] / season.min_active_ball_nip_win * 10
 	for col in ["position_group", "position"]:
 		season[col] = season.player_id.map(most_common(all_matches, col))
 	return season
 
-aggregate_season().to_csv("p10tnip_season.csv", index=False)
+aggregate_season().to_csv("p10top_season.csv", index=False)
