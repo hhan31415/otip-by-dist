@@ -182,6 +182,7 @@ def compute_actions_ptop(match_id):
 	for col in count_cols:
 		summary[f"{col}_p10top_near"] = summary[col] / summary.min_nearby_active_nip * 10
 		summary[f"{col}_p10top"] = summary[col] / summary.min_active_ball_nip_win * 10
+		summary[f"{col}_p90"] = summary[col] / summary.min_total * 90
 	#summary[summary["position_group"] == "Defender"].sort_values(by = "def_actions_p10top_near", ascending=False)
 	return summary
 
@@ -203,11 +204,12 @@ def most_common(df, col):
               .set_index("player_id")[col])
 
 def aggregate_season():
-	cols = ALL + ["min_nearby_active_nip", "min_active_ball_nip_win"]
+	cols = ALL + ["min_nearby_active_nip", "min_active_ball_nip_win", "min_total"]
 	season = all_matches.groupby(["player_id", "name","team"], as_index=False)[cols].sum()
 	for a in ALL:
 		season[f"{a}_p10top_near"] = season[a] / season.min_nearby_active_nip * 10
 		season[f"{a}_p10top"] = season[a] / season.min_active_ball_nip_win * 10
+		season[f"{a}_p90"] = season[a] / season.min_total * 90
 	for col in ["position_group", "position"]:
 		season[col] = season.player_id.map(most_common(all_matches, col))
 	return season

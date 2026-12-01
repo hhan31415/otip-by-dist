@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 from scipy import stats
+import matplotlib.pyplot as plt
 
 MIN_NEARBY = 17
 
@@ -19,8 +20,9 @@ season["near_share"] = season.min_nearby_active_nip / season.min_active_ball_nip
 def print_near_share_pos():
 	for p in pos:
 		df = season[season["position"].isin(p)].copy()
-		min_qnt = df["min_nearby_active_nip"].quantile(0.40)
-		df = df[(df["min_nearby_active_nip"] >= min_qnt)]
+		min_qnt = df["min_nearby_active_nip"].quantile(0.50)
+		act_qnt = df["def_actions"].quantile(0.50)
+		df = df[(df["min_nearby_active_nip"] >= min_qnt) | (df["def_actions"] >= act_qnt)]
 		print(f"{df["near_share"].mean()}, {df["near_share"].std()} {df.shape[0]}")
 
 #computing correlation between nip_nearby vs nip overall values
@@ -39,55 +41,85 @@ def cor_near_all():
 
 #compute the share of nip time the player was near the ball and correlate it with nip and nip_near
 
-def near_share(position_group = "All", position = "All"):
+def near_share(position_group = "All", position = "All", small_sample = True, scatter = "def_actions"):
 	df = season.copy()
 	if position_group != "All":
 		df = df[df["position_group"] == position_group].copy()
 	if position != "All":
 			df = df[df["position"].isin(position)].copy()
-	min_qnt = df["min_nearby_active_nip"].quantile(0.50)
-	act_qnt = df["def_actions"].quantile(0.50)
-	df = df[(df["min_nearby_active_nip"] >= min_qnt) | (df["def_actions"] >= act_qnt)]
+	min_qnt = df["min_nearby_active_nip"].quantile(0.40)
+	df = df[(df["min_nearby_active_nip"] >= min_qnt)]
 	print(df.shape)
+	df.plot.scatter(x=f"{scatter}_p90", y="near_share")
+	df.plot.scatter(x=f"{scatter}_p10top", y="near_share")
+	df.plot.scatter(x=f"{scatter}_p10top_near", y="near_share")
 	rows = []
 	for c in [c for c in season.columns if c.endswith("_p10top_near")]:
 		b = c.replace("_near", "")
+		a = b.replace("_p10top", "_p90")
 		def perm_p(a, b, corr, seed=0):
 			res = stats.permutation_test(
 				(a,), lambda x: corr(x, b).statistic,
 				permutation_type="pairings", n_resamples=999, random_state=seed)
 			return res.pvalue
-
-		rows.append({
-			"metric": c.replace("_p10top_near", ""),
-			"spearman_op_near": stats.spearmanr(df[c], df.near_share).statistic,
-			"spearman_op_near_p": perm_p(df[c], df.near_share, stats.spearmanr),
-			"spearman_op": stats.spearmanr(df[b], df.near_share).statistic,
-			"spearman_op_p": perm_p(df[b], df.near_share, stats.spearmanr),
-			"pearson_op_near": stats.pearsonr(df[c], df.near_share).statistic,
-			"pearson_op_near_p": perm_p(df[c], df.near_share, stats.pearsonr),
-			"pearson_op": stats.pearsonr(df[b], df.near_share).statistic,
-			"pearson_op_p": perm_p(df[b], df.near_share, stats.pearsonr),
-		})
+		if small_sample:
+			rows.append({
+				"metric": b.replace("_p10top", ""),
+				"spearman_top_near_r": stats.spearmanr(df[c], df.near_share).statistic,
+				"spearman_top_near_p": perm_p(df[c], df.near_share, stats.spearmanr),
+				"spearman_top_r": stats.spearmanr(df[b], df.near_share).statistic,
+				"spearman_top_p": perm_p(df[b], df.near_share, stats.spearmanr),
+				"pearson_top_near_r": stats.pearsonr(df[c], df.near_share).statistic,
+				"pearson_top_near_p": perm_p(df[c], df.near_share, stats.pearsonr),
+				"pearson_top_r": stats.pearsonr(df[b], df.near_share).statistic,
+				"pearson_top_p": perm_p(df[b], df.near_share, stats.pearsonr),
+				"spearman_p90_r": stats.spearmanr(df[a], df.near_share).statistic,
+				"spearman_p90_p": perm_p(df[a], df.near_share, stats.spearmanr),
+				"pearson_p90_r": stats.pearsonr(df[a], df.near_share).statistic,
+				"pearson_p90_p": perm_p(df[a], df.near_share, stats.pearsonr)
+			})
+		else: 
+			rows.append({
+				"metric": b.replace("_p10top", ""),
+				"spearman_top_near_r": stats.spearmanr(df[c], df.near_share).statistic,
+				"spearman_top_near_p": stats.spearmanr(df[c], df.near_share).pvalue,
+				"spearman_top_r": stats.spearmanr(df[b], df.near_share).statistic,
+				"spearman_top_p": stats.spearmanr(df[b], df.near_share).pvalue,
+				"pearson_top_near_r": stats.pearsonr(df[c], df.near_share).statistic,
+				"pearson_top_near_p": stats.pearsonr(df[c], df.near_share).pvalue,
+				"pearson_top_r": stats.pearsonr(df[b], df.near_share).statistic,
+				"pearson_top_p": stats.pearsonr(df[b], df.near_share).pvalue,
+				"spearman_p90_r": stats.spearmanr(df[a], df.near_share).statistic,
+				"spearman_p90_p": stats.spearmanr(df[a], df.near_share).pvalue,
+				"pearson_p90_r": stats.pearsonr(df[a], df.near_share).statistic,
+				"pearson_p90_p": stats.pearsonr(df[a], df.near_share).pvalue
+			})
 	res = pd.DataFrame(rows)
 
 	#FDR
-	res["spearman_op_near_q"] = stats.false_discovery_control(res.spearman_op_near_p, method="bh")
-	res["spearman_op_q"] = stats.false_discovery_control(res.spearman_op_p, method="bh")
-	res["pearson_op_near_q"] = stats.false_discovery_control(res.pearson_op_near_p, method="bh")
-	res["pearson_op_q"] = stats.false_discovery_control(res.pearson_op_p, method="bh")
-	remove = {"spearman_op_p", "spearman_op_near_p", "pearson_op_near_p", "pearson_op_p"}
+	res["spearman_top_near_q"] = stats.false_discovery_control(res.spearman_top_near_p, method="bh")
+	res["spearman_top_q"] = stats.false_discovery_control(res.spearman_top_p, method="bh")
+	res["spearman_p90_q"] = stats.false_discovery_control(res.spearman_p90_p, method="bh")
+	res["pearson_top_near_q"] = stats.false_discovery_control(res.pearson_top_near_p, method="bh")
+	res["pearson_top_q"] = stats.false_discovery_control(res.pearson_top_p, method="bh")
+	res["pearson_p90_q"] = stats.false_discovery_control(res.pearson_p90_p, method="bh")
+	remove = {"spearman_top_p", "spearman_top_near_p", "pearson_top_near_p", "pearson_top_p", "pearson_p90_p", "spearman_p90_p"}
 	cols = res.columns.tolist()
 	cols = [x for x in cols if x not in remove]
 
 	out = res[cols]
-	out.insert(out.columns.get_loc("spearman_op")+1,"spearman_op_near_q", out.pop("spearman_op_near_q"))
-	out.insert(out.columns.get_loc("spearman_op_near_q")+1,"spearman_op_q", out.pop("spearman_op_q"))
-	out = out.sort_values(by = "spearman_op", ascending=False)
+	out.insert(out.columns.get_loc("spearman_top_r")+1,"spearman_top_near_q", out.pop("spearman_top_near_q"))
+	out.insert(out.columns.get_loc("spearman_top_near_q")+1,"spearman_top_q", out.pop("spearman_top_q"))
+	out = out.sort_values(by = "spearman_top_near_r", ascending=False)
 	return out.round(2)
 
-#near_share()
-#near_share("Defender", CB)
-print(near_share("Midfielder"))
-#near_share("Midfielder").to_csv("mf_near_share_cor.csv", index=False)
-#near_share("Defender", FB)
+order = ["metric", "spearman_top_near_r", "spearman_top_near_q", "spearman_top_r", "spearman_top_q",  "spearman_p90_r", "spearman_p90_q", "pearson_top_near_r", "pearson_top_near_q", "pearson_top_r", "pearson_top_q",  "pearson_p90_r", "pearson_p90_q"]
+not_near = ["metric", "spearman_top_r", "spearman_top_q", "spearman_p90_r", "spearman_p90_q", "pearson_top_r", "pearson_top_q", "pearson_p90_r", "pearson_p90_q"]
+
+#near_share(small_sample = False, scatter = "regains")[order].to_csv("results/near_share_cor.csv", index=False)
+near_share(small_sample = False, scatter = "regains")[order][not_near].to_csv("results/near_share_no_near_cor.csv", index=False)
+#near_share("Defender", position = CB, small_sample = True, scatter = "beaten")[order].to_csv("results/cb_near_share_cor.csv", index=False)
+
+#near_share("Midfielder", small_sample = False)[order][not_near].to_csv("results/mf_near_share_no_near_cor.csv", index=False)
+#near_share("Midfielder", small_sample = False)[order].to_csv("results/mf_near_share_cor.csv", index=False)
+#plt.show()
