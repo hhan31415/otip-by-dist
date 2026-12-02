@@ -1,4 +1,4 @@
-# Stat Normalization by Ball Distance and Time Not in Possession
+# Stat Normalization by Ball Distance and Time Out of Possession
 
 ## Introduction
 
@@ -43,7 +43,7 @@ A few notable decisions for this metric. First, I chose "nearness" at 10 meters.
 
 A slight discrepency came up in that a decent share defensive engagements begin in frames where the tracking data says a player's own team has the ball. Some of this could result from chaotic moments of possession, but it is possible that there may be a timing discrepency or a disparity between what "in possession" means for the tracking and event data for SkillCorner. In either case, we gave a 3 second window around each "out of possession" frame from tracking that still counts as "out of possession". Basically the spirit of this metric is to count times when a defender could potentially make a defensive action. This allowed a bigger share of defensive engagements to occur in "out of possession" moments as desired.
 
-
+As a note, we use "out of possession" while SkillCorner traditionally uses opponent time in possession. 
 
 ## Analysis
 

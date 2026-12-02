@@ -11,12 +11,25 @@ KEY_DIST = 10
 #for each frame, check this many seconds before and after for nip status to count frame as nip
 WINDOW_S = 1.5
 
-POSITIVE = ["direct_regain", "direct_disruption", "indirect_regain", "indirect_disruption"]
+#positive obe end types
+OBE_POSITIVE = ["direct_regain", "direct_disruption", "indirect_regain", "indirect_disruption"]
+#all positive actions summed into def_actions (obe + interceptions not already credited to an obe)
+POSITIVE = OBE_POSITIVE + ["interceptions_not_obe"]
 DIRECT = ["direct_regain", "direct_disruption"]
 INDIRECT = ["indirect_regain", "indirect_disruption"]
 REGAIN = ["direct_regain", "indirect_regain"]
 DISRUPTION = ["direct_disruption", "indirect_disruption"]
-ALL = POSITIVE + ["def_actions", "dir_def_actions", "ind_def_actions", "regains", "disruptions", "fouls", "beaten_poss", "beaten_mov", "beaten", "def_mistakes"]
+#player_possession start types that count as an interception
+INTERCEPT_STARTS = ["pass_interception", "throw_in_interception", "goal_kick_interception",
+					"free_kick_interception", "corner_interception"]
+#obe outcome attributes (counted separately, not part of def_actions)
+DANGER = ["stop_possession_danger", "reduce_possession_danger", "force_backward"]
+#max seconds between an obe ending and the same player's possession starting for them to be the same action
+LINK_S = 10
+#dynamic events frame rate
+EVENT_FPS = 10
+ALL = POSITIVE + ["def_actions", "dir_def_actions", "ind_def_actions", "regains", "disruptions", "fouls", "beaten_poss", "beaten_mov", "beaten", "def_mistakes",
+				  "interceptions", "recoveries", "recoveries_not_obe"] + DANGER
 ID_ALIASES = {"972981": "973077"}   # SkillCorner duplicate: M. Ghossaini
 
 # --- access match ids and data ---
@@ -132,6 +145,25 @@ def aggregate_top(t, fps):
 
 	return aggregate
 
+#event_ids of possessions already credited to an obe, i.e. the same player's next possession
+#after one of their positive obes, within LINK_S seconds, with no teammate possession in between
+#(e.g. a direct_regain followed by that player's recovery is one action, not two)
+def linked_obe_possessions(ev):
+	pp = ev[ev.event_type == "player_possession"].sort_values(["period", "frame_start"])
+	obe = ev[(ev.event_type == "on_ball_engagement") & ev.end_type.isin(OBE_POSITIVE)]
+	linked = set()
+	for _, o in obe.iterrows():
+		nxt = pp[(pp.period == o.period) & (pp.frame_start >= o.frame_start)]
+		own = nxt[nxt.player_id == o.player_id]
+		if own.empty:
+			continue
+		p = own.iloc[0]
+		gap_s = (p.frame_start - o.frame_end) / EVENT_FPS
+		teammate_between = ((nxt.frame_start < p.frame_start) & (nxt.team_id == o.team_id)).any()
+		if gap_s <= LINK_S and not teammate_between:
+			linked.add(p.event_id)
+	return linked
+
 #count defensive actions and mistakes by player
 def count_def_actions(match_id):
 	ev = pd.read_csv(match_urls(match_id)["events"])
@@ -140,10 +172,21 @@ def count_def_actions(match_id):
 	obe = ev[ev.event_type == "on_ball_engagement"].copy()
 	obe["player_id"] = obe.player_id.astype(str)
 
-	actions = obe[obe.end_type.isin(POSITIVE)]
+	#interceptions and recoveries come from player_possession start types
+	pp = ev[ev.event_type == "player_possession"]
+	linked = linked_obe_possessions(ev)
+	inter = pp[pp.start_type.isin(INTERCEPT_STARTS)]
+	rec = pp[pp.start_type == "recovery"]
+	interceptions = inter.groupby("player_id").size().rename("interceptions")
+	interceptions_not_obe = inter[~inter.event_id.isin(linked)].groupby("player_id").size().rename("interceptions_not_obe")
+	recoveries = rec.groupby("player_id").size().rename("recoveries")
+	recoveries_not_obe = rec[~rec.event_id.isin(linked)].groupby("player_id").size().rename("recoveries_not_obe")
+
+	actions = obe[obe.end_type.isin(OBE_POSITIVE)]
 	#count positive actions
 	counts = (pd.crosstab(actions.player_id, actions.end_type)
-				.reindex(columns=POSITIVE, fill_value=0))
+				.reindex(columns=OBE_POSITIVE, fill_value=0))
+	counts = counts.join(interceptions_not_obe, how="outer").fillna(0).astype(int)
 	counts["def_actions"] = counts[POSITIVE].sum(axis=1)
 	counts["dir_def_actions"] = counts[DIRECT].sum(axis=1)
 	counts["ind_def_actions"] = counts[INDIRECT].sum(axis=1)
@@ -164,7 +207,13 @@ def count_def_actions(match_id):
 	counts = counts.join(beaten_poss,how="outer").fillna(0).astype(int)
 	counts["beaten"] = counts["beaten_mov"] + counts["beaten_poss"]
 	counts["def_mistakes"] = counts["beaten"] + counts["fouls"]
-	counts.sort_values("def_actions", ascending=False).head(10)
+
+	#obe outcome attributes, interceptions, and recoveries (separate columns, not in def_actions)
+	for c in DANGER:
+		counts = counts.join(obe[obe[c] == True].groupby("player_id").size().rename(c), how="outer")
+	for s in [interceptions, recoveries, recoveries_not_obe]:
+		counts = counts.join(s, how="outer")
+	counts = counts.fillna(0).astype(int)
 	return counts
 
 #compute p10top for each action
@@ -190,6 +239,7 @@ def compute_actions_ptop(match_id):
 def match_csvs():
 	for m in MATCH_IDS:
 		compute_actions_ptop(m).to_csv(f"match_output/{m}_top.csv")
+#uncomment this if you want to recompute the match csvs (takes a while)
 #match_csvs()
 
 all_matches = pd.concat([pd.read_csv(f"match_output/{m}_top.csv") for m in MATCH_IDS], ignore_index=True)

@@ -116,10 +116,10 @@ def near_share(position_group = "All", position = "All", small_sample = True, sc
 order = ["metric", "spearman_top_near_r", "spearman_top_near_q", "spearman_top_r", "spearman_top_q",  "spearman_p90_r", "spearman_p90_q", "pearson_top_near_r", "pearson_top_near_q", "pearson_top_r", "pearson_top_q",  "pearson_p90_r", "pearson_p90_q"]
 not_near = ["metric", "spearman_top_r", "spearman_top_q", "spearman_p90_r", "spearman_p90_q", "pearson_top_r", "pearson_top_q", "pearson_p90_r", "pearson_p90_q"]
 
-#near_share(small_sample = False, scatter = "regains")[order].to_csv("results/near_share_cor.csv", index=False)
+near_share(small_sample = False, scatter = "regains")[order].to_csv("results/near_share_cor.csv", index=False)
 near_share(small_sample = False, scatter = "regains")[order][not_near].to_csv("results/near_share_no_near_cor.csv", index=False)
-#near_share("Defender", position = CB, small_sample = True, scatter = "beaten")[order].to_csv("results/cb_near_share_cor.csv", index=False)
+near_share("Defender", position = CB, small_sample = True, scatter = "beaten")[order].to_csv("results/cb_near_share_cor.csv", index=False)
 
 #near_share("Midfielder", small_sample = False)[order][not_near].to_csv("results/mf_near_share_no_near_cor.csv", index=False)
-#near_share("Midfielder", small_sample = False)[order].to_csv("results/mf_near_share_cor.csv", index=False)
+near_share("Midfielder", small_sample = False)[order].to_csv("results/mf_near_share_cor.csv", index=False)
 #plt.show()
