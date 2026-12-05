@@ -2,6 +2,8 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 import matplotlib.pyplot as plt
+import statsmodels.api as sm
+import statsmodels.formula.api as smf
 
 MIN_NEARBY = 17
 
@@ -22,31 +24,46 @@ season["near_share"] = season.min_otip_near / season.min_total
 #share of otip over total minutes
 season["otip_share"] = season.min_otip / season.min_total
 
-def print_near_share_pos():
-	for p in pos:
-		df = season[season["position"].isin(p)].copy()
-		min_qnt = df["min_otip_near"].quantile(0.50)
-		act_qnt = df["def_actions"].quantile(0.50)
-		df = df[(df["min_otip_near"] >= min_qnt) | (df["def_actions"] >= act_qnt)]
-		print(f"{df["near_share"].mean()}, {df["near_share"].std()} {df.shape[0]}")
-#print_near_share_pos()
+METRICS = [c.replace("_p10otip_near", "") for c in season.columns if c.endswith("_p10otip_near")]
 
-#computing correlation between otip_near vs otip values
-def cor_near_all():
-	season = season[season["min_otip_near"] >= MIN_NEARBY].copy()
+def exposure_regression(df, metrics=METRICS):
+	df = df.copy()
+	df = df[df["position_group"] == "Midfielder"].copy()
+	min_qnt = df["min_total"].quantile(0.40)
+	df = df[(df["min_total"] >= min_qnt)]
 	rows = []
-	for c in [c for c in season.columns if c.endswith("_p10otip_near")]:
-		b = c.replace("_near", "")
-		rows.append({"metric": c.replace("_p10otip_near", ""),
-					"pearson": stats.pearsonr(season[c], season[b])[0],
-					"spearman": stats.spearmanr(season[c], season[b])[0]})
-	res = pd.DataFrame(rows).sort_values("pearson")
-	print(res.round(2).to_string(index=False))
-	res.to_csv("player_near_vs_all.csv", index=False)
-#cor_near_all()
+	for m in metrics:
+		df["log_near"] = np.log(df.min_otip_near)
+		df["log_otip"] = np.log(df.min_otip)
+		df["log_share"] = np.log(df.min_otip_near / df.min_otip)
+		formula = f"{m} ~ log_share + log_otip"
+		nb = smf.negativebinomial(formula, data=df).fit(disp=0)
+		qp = smf.glm(formula, data=df, family=sm.families.Poisson()).fit(scale="X2", disp=0)
+		pois = smf.glm(formula, data=df, family=sm.families.Poisson()).fit(disp=0)
+		LR = 2 * (nb.llf - pois.llf)
+		LR_p = 0.5 * stats.chi2.sf(LR, 1)
+		rows.append({
+			"metric": m.replace("_p10otip_near", ""),
+			"count": df[m].sum(),
+			"shr_cf_nb": nb.params["log_share"],
+			"shr_cf_nb_ci_lo": nb.conf_int().loc["log_share", 0],
+			"shr_cf_nb_ci_hi": nb.conf_int().loc["log_share", 1],
+			"otip_cf_nb": nb.params["log_otip"],
+			"otip_cf_nb_ci_lo": nb.conf_int().loc["log_otip", 0],
+			"otip_cf_nb_ci_hi": nb.conf_int().loc["log_otip", 1],
+			"shr_cf_qp_ci_lo": qp.conf_int().loc["log_share", 0],
+			"shr_cf_qp_ci_hi": qp.conf_int().loc["log_share", 1],
+			"alpha": nb.params["alpha"],
+			"spread": np.sqrt(nb.params["alpha"]),
+			"LR_p": LR_p
+		})
+	return pd.DataFrame(rows)
+
+res = exposure_regression(season)
+res.to_csv("results/mf_exposure_regression.csv", index=False)
+#print(res.round(2).to_string(index=False))
 
 #compute the share of otip time the player was near the ball and correlate it with otip and otip_near
-
 def near_share(position_group = "All", position = "All", small_sample = True, scatter = "def_actions", cor_against = "near_share"):
 	df = season.copy()
 	if position_group != "All":
@@ -124,10 +141,6 @@ spearman = [x for x in order if "spearman" in x or "metric" in x]
 pearson = [x for x in order if "pearson" in x or "metric" in x]
 not_near = ["metric", "spearman_otip_r", "spearman_otip_q", "spearman_p90_r", "spearman_p90_q", "pearson_otip_r", "pearson_otip_q", "pearson_p90_r", "pearson_p90_q"]
 
-near_share(small_sample = False)[order].to_csv("results/near_share_cor.csv", index=False)
-#near_share("Defender", position = CB, small_sample = True, scatter = "beaten")[order].to_csv("results/cb_near_share_cor.csv", index=False)
-#near_share("Midfielder", small_sample = False)[order][not_near].sort_values(by="spearman_otip_r", ascending=False).to_csv("results/mf_near_share_no_near_cor.csv", index=False)
-#near_share("Midfielder", small_sample = False)[order].sort_values(by="spearman_otip_r", ascending=False).to_csv("results/mf_near_share_cor.csv", index=False)
-#near_share("Midfielder", small_sample = False)[order][spearman].sort_values(by="spearman_otip_r", ascending=False).to_csv("results/mf_near_share_spearman.csv", index=False)
-#near_share("Midfielder", small_sample = False)[order][pearson].sort_values(by="pearson_otip_r", ascending=False).to_csv("results/mf_near_share_pearson.csv", index=False)
+#near_share("Midfielder", small_sample = False, scatter = "regains")[order].sort_values(by="spearman_otip_r", ascending=False).to_csv("results/mf_near_share_cor.csv", index=False)
+
 #plt.show()
