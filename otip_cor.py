@@ -26,41 +26,113 @@ season["otip_share"] = season.min_otip / season.min_total
 
 METRICS = [c.replace("_p10otip_near", "") for c in season.columns if c.endswith("_p10otip_near")]
 
-def exposure_regression(df, metrics=METRICS):
+TERMS = ["log_share", "log_min", "log_poss"]
+#equivalence margins for beta_share around 1 (near share matters proportionally) and around 0 (near share doesn't matter).
+#If the true beta_share is off from the assumed value by delta, a player one SD from average near share (~1.43x)
+#gets their normalized rate distorted by ~1.43^delta: ~9% at 0.25, ~20% at 0.5
+DELTA_GREAT = 0.25
+DELTA_OKAY = 0.5
+POS_MAP = {p: name for name, group in
+			{"CB": CB, "FB": FB, "DM": DM, "CM": CM, "AM": AM, "W": WINGER, "ST": ST}.items()
+			for p in group}
+
+def coef_row(metric, fit, model_name, terms=TERMS):
+	ci = fit.conf_int()
+	return [{"metric": metric, "model": model_name, "term": t,
+			 "coef": fit.params[t], "lo": ci.loc[t, 0], "hi": ci.loc[t, 1]}
+			for t in terms]
+
+def exposure_regression(df, metrics=METRICS, test = "share"):
+	test = f"log_{test}"
 	df = df.copy()
-	df = df[df["position_group"] == "Midfielder"].copy()
-	min_qnt = df["min_total"].quantile(0.40)
-	df = df[(df["min_total"] >= min_qnt)]
-	rows = []
+	df = df[df.position_group != "Goalkeeper"].copy()
+	df = df[(df["min_total"] >= 90)]
+	df["position_subgroup"] = df.position.map(POS_MAP)
+	df = df[df.position_subgroup.notna()]
+	df["log_share"] = np.log(df.min_otip_near / df.min_otip)
+	df["log_min"] = np.log(df.min_total)
+	df["log_poss"] = np.log(df.min_otip / df.min_total)
+	summary_rows = []
+	coef_rows = []
 	for m in metrics:
-		df["log_near"] = np.log(df.min_otip_near)
-		df["log_otip"] = np.log(df.min_otip)
-		df["log_share"] = np.log(df.min_otip_near / df.min_otip)
-		formula = f"{m} ~ log_share + log_otip"
-		nb = smf.negativebinomial(formula, data=df).fit(disp=0)
+		formula = f"{m} ~ log_share + log_min + log_poss + C(position_subgroup)"
+		nb = smf.negativebinomial(formula, data=df).fit(disp=0, maxiter=200)
+		nb_cl = smf.negativebinomial(formula, data=df).fit(disp=0, maxiter=200, cov_type="cluster", cov_kwds={"groups": pd.factorize(df.team)[0]})
 		qp = smf.glm(formula, data=df, family=sm.families.Poisson()).fit(scale="X2", disp=0)
 		pois = smf.glm(formula, data=df, family=sm.families.Poisson()).fit(disp=0)
 		LR = 2 * (nb.llf - pois.llf)
 		LR_p = 0.5 * stats.chi2.sf(LR, 1)
-		rows.append({
-			"metric": m.replace("_p10otip_near", ""),
+		coef_rows.extend(coef_row(m, nb, "nb"))
+		coef_rows.extend(coef_row(m, nb_cl, "nb_cl"))
+		coef_rows.extend(coef_row(m, qp, "qp"))
+		#when alpha sits at its 0 boundary the nb CI is NaN (counts are effectively Poisson); fall back to quasi-Poisson
+		verdict_fit, verdict_model = nb, "nb"
+		if nb.conf_int().loc[test].isna().any():
+			verdict_fit, verdict_model = qp, "qp"
+		lo, hi = verdict_fit.conf_int().loc[test]
+		#verdict: equivalence test (TOST), 90% CI inside [target - delta, target + delta] for target 1 or 0.
+		#effect: ordinary two-sided test, 95% CI excludes 0. The different CI levels are intentional (TOST uses 5% per side).
+		lo90, hi90 = verdict_fit.conf_int(alpha=0.10).loc[test]
+		dist = max(abs(lo90 - 1), abs(hi90 - 1))
+		dist_0 = max(abs(lo90), abs(hi90))
+		if dist <= DELTA_GREAT:
+			# beta_share is close to 1: with minutes, possession and position held fixed, the count grows
+			# proportionally with near share. Supports the near-share part of otip_near (possession scaling is tested separately)
+			verdict = "1_strong"
+		elif dist <= DELTA_OKAY:
+			# beta_share is roughly 1: same as above, within the looser margin
+			verdict = "1_okay"
+		elif dist_0 <= DELTA_GREAT:
+			# beta_share is close to 0: near share has little effect on the count beyond minutes and possession,
+			# so dividing by otip_near would over-correct
+			verdict = "0_strong"
+		elif dist_0 <= DELTA_OKAY:
+			# beta_share is roughly 0: same as above, within the looser margin
+			verdict = "0_okay"
+		else:
+			# CI too wide to be equivalent to either 0 or 1
+			verdict = "inconclusive"
+		if lo > 0:
+			# beta_share > 0: players with more near share make more of the metric
+			effect = "positive"
+		elif hi < 0:
+			# beta_share < 0: players with more near share make less of the metric
+			effect = "negative"
+		else:
+			# CI includes 0: no detectable effect of near share in either direction
+			effect = "inconclusive"
+
+		if hi < 1 or lo >1: 
+			rejects_1 = True
+		else:
+			rejects_1 = False
+		
+
+		summary_rows.append({
+			"metric": m,
+			"near_share_coef": verdict_fit.params[test],
+			"near_share_lo": lo,
+			"near_share_hi": hi,
+			"effect": effect,
+			"verdict": verdict,
+			"rejects_1": rejects_1,
 			"count": df[m].sum(),
-			"shr_cf_nb": nb.params["log_share"],
-			"shr_cf_nb_ci_lo": nb.conf_int().loc["log_share", 0],
-			"shr_cf_nb_ci_hi": nb.conf_int().loc["log_share", 1],
-			"otip_cf_nb": nb.params["log_otip"],
-			"otip_cf_nb_ci_lo": nb.conf_int().loc["log_otip", 0],
-			"otip_cf_nb_ci_hi": nb.conf_int().loc["log_otip", 1],
-			"shr_cf_qp_ci_lo": qp.conf_int().loc["log_share", 0],
-			"shr_cf_qp_ci_hi": qp.conf_int().loc["log_share", 1],
 			"alpha": nb.params["alpha"],
 			"spread": np.sqrt(nb.params["alpha"]),
-			"LR_p": LR_p
+			"LR_p": LR_p,
+			"eq_test_max_dist_from_1": dist,
+			"converged": nb.mle_retvals["converged"],
+			"low_count": df[m].sum() < 250,
+			"verdict_model": verdict_model,
 		})
-	return pd.DataFrame(rows)
+	return pd.DataFrame(summary_rows), pd.DataFrame(coef_rows)
 
-res = exposure_regression(season)
-res.to_csv("results/mf_exposure_regression.csv", index=False)
+key_metrics = ["def_actions", "regains", "disruptions", "indirect_actions", "direct_actions", "defensive_mistakes", "interceptions", "recoveries"]
+
+for test in ["share", "min"]:
+	summary, coefs = exposure_regression(season, test=test)
+	summary.to_csv(f"results/exposure_regression_summary_{test}.csv", index=False)
+	coefs.to_csv(f"results/exposure_regression_coefs_{test}.csv", index=False)
 #print(res.round(2).to_string(index=False))
 
 #compute the share of otip time the player was near the ball and correlate it with otip and otip_near
