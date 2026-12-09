@@ -4,6 +4,7 @@ from scipy import stats
 import matplotlib.pyplot as plt
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
+from statsmodels.stats.multitest import multipletests
 
 MIN_NEARBY = 17
 
@@ -18,9 +19,7 @@ pos = [CB, FB, DM, CM, AM, WINGER, ST]
 
 season = pd.read_csv("p10otip_season.csv")
 #share of otip near the ball over total otip
-season["near_share_team"] = season.min_otip_near / season.min_otip
-#share of otip near the ball over total minutes
-season["near_share"] = season.min_otip_near / season.min_total
+season["near_share"] = season.min_otip_near / season.min_otip
 #share of otip over total minutes
 season["otip_share"] = season.min_otip / season.min_total
 
@@ -36,14 +35,21 @@ POS_MAP = {p: name for name, group in
 			{"CB": CB, "FB": FB, "DM": DM, "CM": CM, "AM": AM, "W": WINGER, "ST": ST}.items()
 			for p in group}
 
+def print_near_share_pos():
+	for p in pos:
+		df = season[season["position"].isin(p)].copy()
+		df = df[(df["min_total"] >= 90)]
+		print(f"{df["near_share"].mean()}, {df["near_share"].std()} {df.shape[0]}")
+#print_near_share_pos()
+
 def coef_row(metric, fit, model_name, terms=TERMS):
 	ci = fit.conf_int()
 	return [{"metric": metric, "model": model_name, "term": t,
 			 "coef": fit.params[t], "lo": ci.loc[t, 0], "hi": ci.loc[t, 1]}
 			for t in terms]
 
-def exposure_regression(df, metrics=METRICS, test = "share"):
-	test = f"log_{test}"
+def exposure_regression(df, metrics=METRICS, test_0 = "share"):
+	test = f"log_{test_0}"
 	df = df.copy()
 	df = df[df.position_group != "Goalkeeper"].copy()
 	df = df[(df["min_total"] >= 90)]
@@ -76,27 +82,27 @@ def exposure_regression(df, metrics=METRICS, test = "share"):
 		dist = max(abs(lo90 - 1), abs(hi90 - 1))
 		dist_0 = max(abs(lo90), abs(hi90))
 		if dist <= DELTA_GREAT:
-			# beta_share is close to 1: with minutes, possession and position held fixed, the count grows
-			# proportionally with near share. Supports the near-share part of otip_near (possession scaling is tested separately)
+			# betais close to 1: with other variables held fixed, the count grows proportionally with the test variable.
+			#  For near share, supports the near-share part of otip_near.
 			verdict = "1_strong"
 		elif dist <= DELTA_OKAY:
-			# beta_share is roughly 1: same as above, within the looser margin
+			# beta is roughly 1: same as above, within the looser margin
 			verdict = "1_okay"
 		elif dist_0 <= DELTA_GREAT:
-			# beta_share is close to 0: near share has little effect on the count beyond minutes and possession,
+			# beta is close to 0: near share has little effect on the count beyond minutes and possession,
 			# so dividing by otip_near would over-correct
 			verdict = "0_strong"
 		elif dist_0 <= DELTA_OKAY:
-			# beta_share is roughly 0: same as above, within the looser margin
+			# beta is roughly 0: same as above, within the looser margin
 			verdict = "0_okay"
 		else:
 			# CI too wide to be equivalent to either 0 or 1
 			verdict = "inconclusive"
 		if lo > 0:
-			# beta_share > 0: players with more near share make more of the metric
+			# beta is > 0: players with more near share make more of the metric
 			effect = "positive"
 		elif hi < 0:
-			# beta_share < 0: players with more near share make less of the metric
+			# beta is < 0: players with more near share make less of the metric
 			effect = "negative"
 		else:
 			# CI includes 0: no detectable effect of near share in either direction
@@ -110,30 +116,37 @@ def exposure_regression(df, metrics=METRICS, test = "share"):
 
 		summary_rows.append({
 			"metric": m,
-			"near_share_coef": verdict_fit.params[test],
-			"near_share_lo": lo,
-			"near_share_hi": hi,
+			f"{test_0}_coef": verdict_fit.params[test],
+			f"{test_0}_lo": lo,
+			f"{test_0}_hi": hi,
 			"effect": effect,
 			"verdict": verdict,
-			"rejects_1": rejects_1,
+			"rej_1": rejects_1,
 			"count": df[m].sum(),
 			"alpha": nb.params["alpha"],
 			"spread": np.sqrt(nb.params["alpha"]),
+			"LR": LR,
 			"LR_p": LR_p,
-			"eq_test_max_dist_from_1": dist,
-			"converged": nb.mle_retvals["converged"],
-			"low_count": df[m].sum() < 250,
-			"verdict_model": verdict_model,
+			"1_dist": dist,
+			"0_dist": dist_0,
+			"conv": nb.mle_retvals["converged"],
+			"model": verdict_model,
+			"p": verdict_fit.pvalues[test],
 		})
 	return pd.DataFrame(summary_rows), pd.DataFrame(coef_rows)
 
 key_metrics = ["def_actions", "regains", "disruptions", "indirect_actions", "direct_actions", "defensive_mistakes", "interceptions", "recoveries"]
 
-for test in ["share", "min"]:
-	summary, coefs = exposure_regression(season, test=test)
-	summary.to_csv(f"results/exposure_regression_summary_{test}.csv", index=False)
-	coefs.to_csv(f"results/exposure_regression_coefs_{test}.csv", index=False)
-#print(res.round(2).to_string(index=False))
+def reg_csvs():
+	for test in ["share", "min"]:
+		summary, coefs = exposure_regression(season, test_0=test)
+		reject, p_adj, _, _ = multipletests(summary["p"], alpha=0.05, method="bonferroni")
+		summary["p"] = np.where(summary["p"] >= 0.01, summary["p"].round(2), "<0.01")
+		summary["p_adj"] = np.where(p_adj >= 0.01, p_adj.round(2), "<0.01")
+		summary["sig_bonf"] = reject
+		summary.round(2).to_csv(f"results/exposure_regression_summary_{test}.csv", index=False)
+		coefs.round(2).to_csv(f"results/exposure_regression_coefs.csv", index=False)
+reg_csvs()
 
 #compute the share of otip time the player was near the ball and correlate it with otip and otip_near
 def near_share(position_group = "All", position = "All", small_sample = True, scatter = "def_actions", cor_against = "near_share"):
@@ -213,6 +226,6 @@ spearman = [x for x in order if "spearman" in x or "metric" in x]
 pearson = [x for x in order if "pearson" in x or "metric" in x]
 not_near = ["metric", "spearman_otip_r", "spearman_otip_q", "spearman_p90_r", "spearman_p90_q", "pearson_otip_r", "pearson_otip_q", "pearson_p90_r", "pearson_p90_q"]
 
-#near_share("Midfielder", small_sample = False, scatter = "regains")[order].sort_values(by="spearman_otip_r", ascending=False).to_csv("results/mf_near_share_cor.csv", index=False)
+#near_share("Midfielder", small_sample = False)[order][not_near].sort_values(by="spearman_otip_r", ascending=False).to_csv("results/mf_near_share_cor.csv", index=False)
 
 #plt.show()
