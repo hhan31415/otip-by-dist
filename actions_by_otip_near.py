@@ -165,7 +165,7 @@ def linked_obe_possessions(ev):
 
 #count defensive actions and mistakes by player
 def count_def_actions(match_id):
-	ev = pd.read_csv(match_urls(match_id)["events"])
+	ev = pd.read_csv(match_urls(match_id)["events"], low_memory=False).copy()
 	ev["player_id"] = ev.player_id.astype("Int64").astype(str).replace(ID_ALIASES)
 
 	obe = ev[ev.event_type == "on_ball_engagement"].copy()
