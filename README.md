@@ -1,4 +1,16 @@
-# Stat Normalization by Ball Distance and Opponent Time in Possession
+# Metric Normalization by Ball Distance and Opponent Time in Possession
+
+### by Heechan Han
+
+## Contents
+- [Introduction](#introduction)
+- [Computation](#computation)
+- [Analysis](#analysis)
+    - [Negative Binomial Regression](#negative-binomial-regression)
+    - [Results](#results)
+- [Further Improvements](#further-improvements)
+    - [Metric Definition](#metric-definition)
+    - [Regression Models](#regression-models)
 
 ## Introduction
 
