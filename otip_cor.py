@@ -35,6 +35,7 @@ POS_MAP = {p: name for name, group in
 			{"CB": CB, "FB": FB, "DM": DM, "CM": CM, "AM": AM, "W": WINGER, "ST": ST}.items()
 			for p in group}
 
+#print average near share and std for each position group, filtering out players with less than 90 minutes
 def print_near_share_pos():
 	for p in pos:
 		df = season[season["position"].isin(p)].copy()
@@ -42,12 +43,14 @@ def print_near_share_pos():
 		print(f"{df["near_share"].mean()}, {df["near_share"].std()} {df.shape[0]}")
 #print_near_share_pos()
 
+#helper function to extract coefficients and confidence intervals
 def coef_row(metric, fit, model_name, terms=TERMS):
 	ci = fit.conf_int()
 	return [{"metric": metric, "model": model_name, "term": t,
 			 "coef": fit.params[t], "lo": ci.loc[t, 0], "hi": ci.loc[t, 1]}
 			for t in terms]
 
+#exposure regression models
 def exposure_regression(df, metrics=METRICS, test_0 = "share"):
 	test = f"log_{test_0}"
 	df = df.copy()
@@ -58,6 +61,8 @@ def exposure_regression(df, metrics=METRICS, test_0 = "share"):
 	df["log_share"] = np.log(df.min_otip_near / df.min_otip)
 	df["log_min"] = np.log(df.min_total)
 	df["log_poss"] = np.log(df.min_otip / df.min_total)
+	#print(df["log_min"].mean(), df["log_min"].std())
+	#print(df["log_share"].mean(), df["log_share"].std())
 	summary_rows = []
 	coef_rows = []
 	for m in metrics:
@@ -137,6 +142,7 @@ def exposure_regression(df, metrics=METRICS, test_0 = "share"):
 
 key_metrics = ["def_actions", "regains", "disruptions", "indirect_actions", "direct_actions", "defensive_mistakes", "interceptions", "recoveries"]
 
+#compute p value adjustments and save regression results to csv
 def reg_csvs():
 	for test in ["share", "min"]:
 		summary, coefs = exposure_regression(season, test_0=test)
